@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Pocket Golf 1v1</title>
+<style>
+  body { margin:0; background:#87CEEB; font-family:sans-serif; display:flex; flex-direction:column; align-items:center; }
+  canvas { border:2px solid #264d33; background:#3B7A57; touch-action:none; display:block; margin:10px 0; }
+  #hud { color:white; text-shadow:1px 1px 2px black; font-size:16px; text-align:center; }
+</style>
+</head>
+<body>
+<h1 style="color:white; text-shadow:2px 2px 3px black; font-size:22px;">Pocket Golf 1v1</h1>
+<div id="hud"></div>
+<canvas id="game" width="360" height="480"></canvas>
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+const PLAYER_COLORS = ['#1E90FF','#FF4500']; // blue, red
+let holeIndex = 0;
+let currentPlayer = 0;
+let totalStrokes = [0,0];
+
+const HOLES = [
+  {start:[{x:50,y:440},{x:90,y:440}], cup:{x:310,y:60,r:13*1.3}, obstacles:[{x:205,y:120,w:150,h:80},{x:205,y:0,w:40,h:90}]},
+  {start:[{x:40,y:460},{x:80,y:460}], cup:{x:330,y:420,r:13*1.3}, obstacles:[{x:200,y:360,w:80,h:200},{x:280,y:275,w:230,h:45}]},
+  {start:[{x:60,y:450},{x:100,y:450}], cup:{x:340,y:70,r:10}, obstacles:[{x:130,y:280,w:45,h:25},{x:240,y:140,w:45,h:25}]}
+];
+
+let balls = [];
+let dragging = false;
+let dragStart = {x:0,y:0};
+
+function startHole(){
+  const H = HOLES[holeIndex];
+  balls = [
+    {x:H.start[0].x, y:H.start[0].y, holed:false, strokes:0, vx:0, vy:0},
+    {x:H.start[1].x, y:H.start[1].y, holed:false, strokes:0, vx:0, vy:0}
+  ];
+  dragging = false;
+  draw();
+  updateHUD();
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // Fairway
+  ctx.fillStyle='#3B7A57';
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // Obstacles
+  HOLES[holeIndex].obstacles.forEach(o=>{
+    ctx.fillStyle = '#D2B48C';
+    ctx.fillRect(o.x,o.y,o.w,o.h);
+    ctx.strokeStyle='black';
+    ctx.strokeRect(o.x,o.y,o.w,o.h);
+  });
+
+  // Cup
+  const cup = HOLES[holeIndex].cup;
+  ctx.beginPath();
+  ctx.arc(cup.x,cup.y,cup.r,0,Math.PI*2);
+  ctx.fillStyle='black';
+  ctx.fill();
+  ctx.strokeStyle='yellow';
+  ctx.stroke();
+
+  // Balls
+  balls.forEach((b,i)=>{
+    if(!b.holed){
+      ctx.beginPath();
+      ctx.arc(b.x,b.y,8,0,Math.PI*2);
+      ctx.fillStyle = PLAYER_COLORS[i];
+      ctx.fill();
+      ctx.strokeStyle='white';
+      ctx.stroke();
+    }
+  });
+
+  // Drag line / power indicator
+  if(dragging){
+    const b = balls[currentPlayer];
+    ctx.beginPath();
+    ctx.moveTo(b.x,b.y);
+    ctx.lineTo(dragStart.x,dragStart.y);
+    ctx.strokeStyle='rgba(255,255,255,0.7)';
+    ctx.lineWidth=2;
+    ctx.stroke();
+
+    const dx = b.x - dragStart.x;
+    const dy = b.y - dragStart.y;
+    const power = Math.min(Math.sqrt(dx*dx + dy*dy)*0.15, 15);
+    ctx.fillStyle='white';
+    ctx.font='14px sans-serif';
+    ctx.fillText('Power: '+power.toFixed(1), b.x-20, b.y-12);
+  }
+
+  // Borders
+  ctx.strokeStyle='#264d33';
+  ctx.lineWidth=4;
+  ctx.strokeRect(0,0,canvas.width,canvas.height);
+}
+
+function updateHUD(){
+  document.getElementById('hud').textContent = `Hole ${holeIndex+1} | Player 1: ${totalStrokes[0]} | Player 2: ${totalStrokes[1]} | ${currentPlayer===0?'Blue':'Red'}'s turn`;
+}
+
+// Physics update
+function update(){
+  let moving = false;
+  balls.forEach((b,i)=>{
+    if(!b.holed){
+      b.x += b.vx;
+      b.y += b.vy;
+      b.vx *= 0.98;
+      b.vy *= 0.98;
+
+      // Bounce off borders
+      if(b.x-8<0){b.x=8;b.vx=-b.vx*0.7;}
+      if(b.x+8>canvas.width){b.x=canvas.width-8;b.vx=-b.vx*0.7;}
+      if(b.y-8<0){b.y=8;b.vy=-b.vy*0.7;}
+      if(b.y+8>canvas.height){b.y=canvas.height-8;b.vy=-b.vy*0.7;}
+
+      // Obstacles
+      HOLES[holeIndex].obstacles.forEach(o=>{
+        if(b.x+8>o.x && b.x-8<o.x+o.w && b.y+8>o.y && b.y-8<o.y+o.h){
+          if(b.x<o.x || b.x>o.x+o.w) b.vx=-b.vx*0.7;
+          if(b.y<o.y || b.y>o.y+o.h) b.vy=-b.vy*0.7;
+        }
+      });
+
+      // Cup
+      const cup = HOLES[holeIndex].cup;
+      const dx = b.x - cup.x;
+      const dy = b.y - cup.y;
+      const speed = Math.sqrt(b.vx*b.vx + b.vy*b.vy);
+      const MAX_SPEED_TO_HOLE = 0.5 * 7; // 35% instead of 5%
+      if(Math.sqrt(dx*dx+dy*dy) < cup.r && speed < MAX_SPEED_TO_HOLE){ 
+        b.holed = true;
+        b.vx = 0; b.vy = 0;
+        // Switch turn immediately
+        currentPlayer = 1-currentPlayer;
+        updateHUD();
+      }
+
+      if(Math.abs(b.vx)+Math.abs(b.vy) > 0.1) moving = true;
+    }
+  });
+
+  draw();
+
+  // End hole check
+  if(balls.every(ball=>ball.holed)){
+    holeIndex++;
+    if(holeIndex<HOLES.length){
+      startHole();
+    } else {
+      alert(`Game over!\nPlayer 1: ${totalStrokes[0]} strokes\nPlayer 2: ${totalStrokes[1]} strokes`);
+    }
+  }
+
+  requestAnimationFrame(update);
+}
+
+// Drag events
+canvas.addEventListener('pointerdown',e=>{
+  const b = balls[currentPlayer];
+  if(b.holed) return;
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const dx = mx-b.x;
+  const dy = my-b.y;
+  if(Math.sqrt(dx*dx+dy*dy) <= 12){
+    dragging = true;
+    dragStart = {x:mx,y:my};
+  }
+});
+
+canvas.addEventListener('pointermove',e=>{
+  if(dragging){
+    const rect = canvas.getBoundingClientRect();
+    dragStart = {x:e.clientX - rect.left, y:e.clientY - rect.top};
+    draw();
+  }
+});
+
+canvas.addEventListener('pointerup',e=>{
+  if(dragging){
+    dragging = false;
+    const b = balls[currentPlayer];
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const powerFactor = 0.07; // reduced power
+    b.vx = (b.x - mx)*powerFactor;
+    b.vy = (b.y - my)*powerFactor;
+    b.strokes++;
+    totalStrokes[currentPlayer]++;
+    draw();
+  }
+});
+
+startHole();
+update();
+</script>
+</body>
+</html>
